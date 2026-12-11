@@ -1,0 +1,95 @@
+{
+  "name": "vscode-poron",
+  "displayName": "Poron Language Support by Apolloron",
+  "description": "Syntax highlighting, snippets, and a Language Server for the Poron programming language (.pn)",
+  "version": "0.1.2",
+  "publisher": "apolloron",
+  "license": "GPL-3.0-or-later",
+  "icon": "images/icon.png",
+  "homepage": "https://apolloron.org/poron/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tachibana2/vscode-poron.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tachibana2/vscode-poron/issues"
+  },
+  "keywords": [
+    "poron",
+    "lsp",
+    "language server",
+    "syntax highlighting",
+    "snippets"
+  ],
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Linters"
+  ],
+  "main": "./client/extension.js",
+  "activationEvents": [
+    "onLanguage:poron"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "poron",
+        "aliases": [
+          "Poron",
+          "poron"
+        ],
+        "extensions": [
+          ".pn"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "poron",
+        "scopeName": "source.poron",
+        "path": "./syntaxes/poron.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "poron",
+        "path": "./snippets/poron.json"
+      }
+    ],
+    "configuration": {
+      "title": "Poron",
+      "properties": {
+        "poron.server.path": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a custom poron_lsp.js server script."
+        },
+        "poron.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Trace Poron language server traffic in the output channel."
+        },
+        "poron.maxNumberOfProblems": {
+          "type": "number",
+          "default": 100,
+          "minimum": 1,
+          "description": "Maximum number of diagnostics produced per Poron file."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node test/smoke-test.js",
+    "check": "node --check client/extension.js && node --check server/poron_lsp.js && node test/smoke-test.js",
+    "package": "npx --yes @vscode/vsce@3.2.1 package"
+  }
+}

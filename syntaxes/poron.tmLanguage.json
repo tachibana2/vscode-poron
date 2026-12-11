@@ -1,0 +1,172 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Poron",
+  "scopeName": "source.poron",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#preprocessor" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#function-declarations" },
+    { "include": "#constants" },
+    { "include": "#types" },
+    { "include": "#keywords" },
+    { "include": "#builtin-namespaces" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.poron",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.line.number-sign.poron",
+          "match": "^\\s*#(?!include\\b|if\\b|endif\\b).*$"
+        },
+        {
+          "name": "comment.block.poron",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "name": "meta.preprocessor.include.poron",
+          "match": "^\\s*(#include)\\s+(\"[^\"]*\")",
+          "captures": {
+            "1": { "name": "keyword.control.directive.include.poron" },
+            "2": { "name": "string.quoted.double.poron" }
+          }
+        },
+        {
+          "name": "meta.preprocessor.conditional.poron",
+          "match": "^\\s*(#(?:if|endif))\\b.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.poron",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.poron",
+              "match": "\\\\(?:[abfnrtv\\\\'\"?]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.poron",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.poron",
+              "match": "\\\\(?:[abfnrtv\\\\'\"?]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hexadecimal.poron",
+          "match": "\\b0[xX][0-9A-Fa-f]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.poron",
+          "match": "\\b0[bB][01]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.poron",
+          "match": "\\b0[oO][0-7]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.poron",
+          "match": "\\b(?:[0-9]+\\.[0-9]*|[0-9]*\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\b|\\b[0-9]+[eE][+-]?[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.poron",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "function-declarations": {
+      "patterns": [
+        {
+          "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.function.poron" },
+            "2": { "name": "entity.name.function.poron" }
+          }
+        },
+        {
+          "match": "\\b(string|int|float|bool|array|json|datetime|socket|httpstream|ftpstream|strkeys|strlist|strsheet|mimeheader|emailparser|emailcomposer|imapstream|imapmailboxlist|imapsearch|imapmail|pop3stream|smtpstream|mariadbclient)\\s+(func)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.poron" },
+            "2": { "name": "keyword.declaration.function.poron" },
+            "3": { "name": "entity.name.function.poron" }
+          }
+        },
+        {
+          "match": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.enum.poron" },
+            "2": { "name": "entity.name.type.enum.poron" }
+          }
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.poron",
+          "match": "\\b(?:true|false|null|undefined|INT_MAX|INT_MIN|__func__|__LINE__|__FILE__)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.poron",
+          "match": "\\b(?:string|int|float|number|bool|array|json|datetime|socket|httpstream|ftpstream|strkeys|strlist|strsheet|mimeheader|emailparser|emailcomposer|imapstream|imapmailboxlist|imapsearch|imapmail|pop3stream|smtpstream|mariadbclient)\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.poron",
+          "match": "\\b(?:if|else|while|do|for|break|continue|return|switch|case|default|typeof)\\b"
+        },
+        {
+          "name": "keyword.declaration.poron",
+          "match": "\\b(?:func|function|memo|var|const|enum|class|struct)\\b"
+        }
+      ]
+    },
+    "builtin-namespaces": {
+      "patterns": [
+        {
+          "name": "support.class.builtin.poron",
+          "match": "\\b(?:JSON|Math|Tensor|NN|Np|Optim|Dist|Dataset|DataLoader|DateTime|Socket|HTTPStream|FTPStream|IMAPStream|IMAPMailBoxList|IMAPSearch|IMAPMail|POP3Stream|SMTPStream|MariaDBClient|Keys|List|Sheet|MIMEHeader|EmailParser|EmailComposer)\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.poron",
+          "match": ">>>?=|<<=|>>=|\\+\\+|--|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<|>>|>>>|[+\\-*/%<>=!&|^~?:]"
+        }
+      ]
+    }
+  }
+}
