@@ -2,7 +2,7 @@
   "name": "vscode-poron",
   "displayName": "Poron Language Support by Apolloron",
   "description": "Syntax highlighting, snippets, and a Language Server for the Poron programming language (.pn)",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "apolloron",
   "license": "GPL-3.0-or-later",
   "icon": "images/icon.png",

@@ -65,7 +65,7 @@ npm run check
 If the VSIX has already been generated, install it with:
 
 ```bash
-code --install-extension vscode-poron-0.1.2.vsix
+code --install-extension vscode-poron-0.1.3.vsix
 ```
 
 To regenerate the VSIX, run the following (this temporarily uses `@vscode/vsce`):
