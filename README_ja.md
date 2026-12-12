@@ -6,6 +6,8 @@ Poron (`.pn`) 用の VS Code 拡張です。TextMate によるシンタックス
 
 VS Code Marketplace からインストールできます: [Poron Language Support by Apolloron](https://marketplace.visualstudio.com/items?itemName=apolloron.vscode-poron)
 
+VSCodium など Open VSX 対応エディタの場合はこちら: [Open VSX](https://open-vsx.org/extension/apolloron/vscode-poron)
+
 ```
 code --install-extension apolloron.vscode-poron
 ```

@@ -6,6 +6,8 @@ A VS Code extension for Poron (`.pn`). It bundles TextMate-based syntax highligh
 
 Install from the VS Code Marketplace: [Poron Language Support by Apolloron](https://marketplace.visualstudio.com/items?itemName=apolloron.vscode-poron)
 
+For VSCodium and other Open VSX editors: [Open VSX](https://open-vsx.org/extension/apolloron/vscode-poron)
+
 ```
 code --install-extension apolloron.vscode-poron
 ```

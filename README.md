@@ -11,8 +11,10 @@ Source code and issue reports: [github.com/tachibana2/vscode-poron](https://gith
 
 ## Install
 
-Install **Poron Language Support by Apolloron** from the VS Code Marketplace,
-or from the command line:
+Install **Poron Language Support by Apolloron** from the
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=apolloron.vscode-poron),
+from [Open VSX](https://open-vsx.org/extension/apolloron/vscode-poron)
+(for VSCodium and other Open VSX editors), or from the command line:
 
 ```bash
 code --install-extension apolloron.vscode-poron
@@ -90,8 +92,10 @@ Poron（`.pn`）用の VS Code 拡張です。シンタックスハイライト�
 
 ## インストール
 
-VS Code Marketplace で **Poron Language Support by Apolloron** を検索するか、
-コマンドラインから:
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=apolloron.vscode-poron)
+または [Open VSX](https://open-vsx.org/extension/apolloron/vscode-poron)
+（VSCodium など Open VSX 対応エディタ用）で
+**Poron Language Support by Apolloron** を検索するか、コマンドラインから:
 
 ```bash
 code --install-extension apolloron.vscode-poron
