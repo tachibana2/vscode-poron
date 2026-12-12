@@ -14,16 +14,16 @@ code --install-extension apolloron.vscode-poron
 
 - Language recognition for `.pn` files
 - Syntax highlighting for Poron's C-like syntax
-- Syntax diagnostics (unterminated strings and comments, mismatched brackets, declaration and control-flow errors, misuse of `function` / `class` / `struct`, and more)
+- Diagnostics from the real Poron parser via `poron --check` (including errors inside `#include`d files) when a `poron` executable is available; built-in syntax diagnostics (unterminated strings and comments, mismatched brackets, declaration and control-flow errors, misuse of `function` / `class` / `struct`, and more) otherwise
 - Completion
   - Keywords, types, and built-in constants
   - Global built-in functions
   - Constructors such as `DateTime()`
   - Namespace methods such as `JSON.*`, `Math.*`, `Tensor.*`, `NN.*`, `Np.*`, and `Optim.*`
-  - Functions, variables, and enums defined in the current file
+  - Functions, variables, and enums defined in the current file and its `#include`s
 - Hover information (types, keywords, built-in functions, and user-defined symbols)
-- Go to definition (within the current file)
-- Find references (within the current file)
+- Go to definition (across `#include`d files)
+- Find references (across `#include`d files)
 - Document symbols (outline)
 - Snippets
 
@@ -65,7 +65,7 @@ npm run check
 If the VSIX has already been generated, install it with:
 
 ```bash
-code --install-extension vscode-poron-0.1.3.vsix
+code --install-extension vscode-poron-0.1.4.vsix
 ```
 
 To regenerate the VSIX, run the following (this temporarily uses `@vscode/vsce`):
@@ -82,14 +82,16 @@ The following settings can be changed in `settings.json`:
 {
   "poron.server.path": "",
   "poron.trace.server": "off",
+  "poron.executable.path": "",
   "poron.maxNumberOfProblems": 100
 }
 ```
 
 - `poron.server.path`: Path to a custom `poron_lsp.js`
 - `poron.trace.server`: `off` / `messages` / `verbose`
+- `poron.executable.path`: Path to the `poron` executable used for diagnostics via `poron --check`; empty means look up `poron` on PATH. If it cannot be run, built-in syntax diagnostics are used instead
 - `poron.maxNumberOfProblems`: Maximum number of diagnostics per file
 
 ## Implementation notes
 
-This Language Server is a lightweight JavaScript implementation modeled after Poron's C++ lexer/parser (`src/libapolloron/src/poron_parser.cc`). It currently performs single-file analysis of the file being edited and does not provide complete type-level static analysis or cross-file analysis through includes.
+This Language Server is a lightweight JavaScript implementation modeled after Poron's C++ lexer/parser (`src/libapolloron/src/poron_parser.cc`). It follows `#include` directives for go-to-definition, find-references, completion, and hover, and delegates diagnostics to the real parser through `poron --check` when a `poron` executable is available. It does not yet provide complete type-level static analysis.

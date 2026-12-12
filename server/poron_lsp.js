@@ -5,6 +5,11 @@
  */
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+const childProcess = require('child_process');
+const nodeUrl = require('url');
+
 const LSP = {
   DiagnosticSeverity: { Error: 1, Warning: 2, Information: 3, Hint: 4 },
   CompletionItemKind: {
@@ -1165,13 +1170,202 @@ function hoverForWord(analysis, token, tokens, index) {
   return { contents: { kind: 'markdown', value: markdown }, range: rangeForToken(token) };
 }
 
-function decodeUriPath(uri) {
+function uriToPath(uri) {
+  if (!uri || !uri.startsWith('file:')) return null;
   try {
-    if (!uri.startsWith('file://')) return uri;
-    return decodeURIComponent(new URL(uri).pathname);
+    return nodeUrl.fileURLToPath(uri);
   } catch (_) {
-    return uri;
+    return null;
   }
+}
+
+function pathToUri(filePath) {
+  return nodeUrl.pathToFileURL(filePath).href;
+}
+
+function decodeUriPath(uri) {
+  return uriToPath(uri) || uri;
+}
+
+/*
+ * Extract #include directives the same way the Poron preprocessor does
+ * (poron_preprocess_source in poron_parser.cc): leading spaces/tabs are
+ * allowed, the directive name must be followed by whitespace or end of
+ * line, the path is double-quoted, and #if 0 / #if 1 / #endif blocks
+ * control whether an include is active. The runtime include() function
+ * is dynamic and intentionally not resolved here.
+ */
+function extractIncludes(text) {
+  const includes = [];
+  const conditionStack = [];
+  let active = true;
+  const lines = String(text).split(/\r\n|\r|\n/);
+  for (let line = 0; line < lines.length; line++) {
+    const match = /^[ \t]*#(if|endif|include)(?=$|[ \t\r])(.*)$/.exec(lines[line]);
+    if (!match) continue;
+    const directive = match[1];
+    const rest = match[2].replace(/^[ \t]+/, '');
+    if (directive === 'if') {
+      const value = rest.replace(/[ \t\r]+$/, '');
+      if (value === '0' || value === '1') {
+        conditionStack.push(active);
+        active = active && value === '1';
+      }
+    } else if (directive === 'endif') {
+      if (conditionStack.length) active = conditionStack.pop();
+    } else if (active && rest.startsWith('"')) {
+      const close = rest.indexOf('"', 1);
+      if (close > 1) includes.push({ path: rest.slice(1, close), line });
+    }
+  }
+  return includes;
+}
+
+function resolveIncludePath(rawPath, includingFilePath) {
+  if (path.isAbsolute(rawPath)) return path.normalize(rawPath);
+  return path.resolve(path.dirname(includingFilePath), rawPath);
+}
+
+/* Cache of included-file analyses, keyed by absolute path. Disk entries
+ * are validated by mtime+size; open-document entries by exact text. */
+const includedAnalysisCache = new Map();
+const MAX_INCLUDE_DEPTH = 32;
+
+function analysisForIncludedFile(filePath, openTextByPath) {
+  if (openTextByPath.has(filePath)) {
+    const text = openTextByPath.get(filePath);
+    const cached = includedAnalysisCache.get(filePath);
+    if (cached && cached.text === text) return cached;
+    const entry = { text, analysis: analyzeText(text) };
+    includedAnalysisCache.set(filePath, entry);
+    return entry;
+  }
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) return null;
+  } catch (_) {
+    return null;
+  }
+  const cached = includedAnalysisCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached;
+  }
+  let text;
+  try {
+    text = fs.readFileSync(filePath, 'utf8');
+  } catch (_) {
+    return null;
+  }
+  const entry = {
+    text,
+    analysis: analyzeText(text),
+    mtimeMs: stat.mtimeMs,
+    size: stat.size
+  };
+  includedAnalysisCache.set(filePath, entry);
+  return entry;
+}
+
+/*
+ * Collect every file reachable from the open document through #include,
+ * following nested includes relative to each including file. Cycles and
+ * missing files are skipped; open (possibly unsaved) documents override
+ * the on-disk content of the same path. Returns entries of
+ * { uri, filePath, text, analysis } excluding the root document itself.
+ */
+function collectIncludeGraph(rootUri) {
+  const rootDoc = documents.get(rootUri);
+  const rootPath = uriToPath(rootUri);
+  if (!rootDoc || !rootPath) return [];
+  const openTextByPath = new Map();
+  for (const [uri, doc] of documents) {
+    const filePath = uriToPath(uri);
+    if (filePath) openTextByPath.set(path.resolve(filePath), doc.text);
+  }
+  const visited = new Set([path.resolve(rootPath)]);
+  const result = [];
+  const queue = [{ filePath: path.resolve(rootPath), text: rootDoc.text, depth: 0 }];
+  while (queue.length) {
+    const current = queue.shift();
+    if (current.depth >= MAX_INCLUDE_DEPTH) continue;
+    for (const include of extractIncludes(current.text)) {
+      const resolved = resolveIncludePath(include.path, current.filePath);
+      if (visited.has(resolved)) continue;
+      visited.add(resolved);
+      const entry = analysisForIncludedFile(resolved, openTextByPath);
+      if (!entry) continue;
+      const item = {
+        uri: pathToUri(resolved),
+        filePath: resolved,
+        text: entry.text,
+        analysis: entry.analysis
+      };
+      result.push(item);
+      queue.push({ filePath: resolved, text: entry.text, depth: current.depth + 1 });
+    }
+  }
+  return result;
+}
+
+/*
+ * Parse `poron --check` stderr. The real parser reports errors as
+ *   Error: <msg> in '<file>' (line N, column M)
+ *   Error: <msg> in '<file>' (line N)
+ *   Error: <msg> (line N)              (no file: the checked file itself)
+ * followed by indented context lines (source excerpt and caret), which
+ * are ignored. Returns a Map of file URI to LSP diagnostics.
+ * tempFilePath, when given, is the temporary copy of mainFilePath that
+ * was actually checked; its diagnostics map back to mainFilePath.
+ */
+function parseCheckDiagnostics(stderrText, mainFilePath, tempFilePath) {
+  const byUri = new Map();
+  const mainDir = path.dirname(mainFilePath);
+  for (const rawLine of String(stderrText).split(/\r\n|\r|\n/)) {
+    if (!rawLine || /^\s/.test(rawLine)) continue;
+    let match = /^(.*) in '(.+)' \(line (\d+)(?:, column (\d+))?\)$/.exec(rawLine);
+    let message;
+    let file = null;
+    let line;
+    let column;
+    if (match) {
+      message = match[1];
+      file = match[2];
+      line = parseInt(match[3], 10);
+      column = match[4] ? parseInt(match[4], 10) : 0;
+    } else if ((match = /^(.*) \(line (\d+)(?:, column (\d+))?\)$/.exec(rawLine))) {
+      message = match[1];
+      line = parseInt(match[2], 10);
+      column = match[3] ? parseInt(match[3], 10) : 0;
+    } else if ((match = /^(.*) in '(.+)'$/.exec(rawLine))) {
+      message = match[1];
+      file = match[2];
+      line = 1;
+      column = 0;
+    } else {
+      continue;
+    }
+    let resolved;
+    if (!file || (tempFilePath && path.resolve(file) === path.resolve(tempFilePath))) {
+      resolved = mainFilePath;
+    } else if (path.isAbsolute(file)) {
+      resolved = path.normalize(file);
+    } else {
+      resolved = path.resolve(mainDir, file);
+    }
+    const startLine = Math.max(0, line - 1);
+    const startCharacter = column > 0 ? column - 1 : 0;
+    const diagnostic = {
+      range: rangeFromPositions(startLine, startCharacter, startLine, startCharacter + 1),
+      severity: LSP.DiagnosticSeverity.Error,
+      source: 'poron',
+      message
+    };
+    const uri = pathToUri(resolved);
+    if (!byUri.has(uri)) byUri.set(uri, []);
+    byUri.get(uri).push(diagnostic);
+  }
+  return byUri;
 }
 
 const documents = new Map();
@@ -1179,6 +1373,13 @@ const analysisCache = new Map();
 const validateTimers = new Map();
 let maxNumberOfProblems = 100;
 let traceLevel = 'off';
+/* Path to the poron executable for --check diagnostics; '' means look
+ * up `poron` on PATH. When it cannot be run, diagnostics fall back to
+ * the built-in JavaScript parser. */
+let executablePath = '';
+const checkRuns = new Map();
+const checkPublishedUris = new Map();
+let checkSequence = 0;
 let inputBuffer = Buffer.alloc(0);
 let shutdownRequested = false;
 
@@ -1218,12 +1419,133 @@ function getAnalysis(uri) {
   return analysis;
 }
 
+function publishDiagnostics(uri, diagnostics) {
+  sendNotification('textDocument/publishDiagnostics', {
+    uri,
+    diagnostics: diagnostics.slice(0, maxNumberOfProblems)
+  });
+}
+
+/* Publish check results for a root document and clear diagnostics that a
+ * previous run published on other (included) files but this run did not. */
+function publishCheckDiagnostics(rootUri, byUri) {
+  const previous = checkPublishedUris.get(rootUri) || new Set();
+  const current = new Set(byUri.keys());
+  for (const uri of previous) {
+    if (!current.has(uri)) publishDiagnostics(uri, []);
+  }
+  for (const [uri, diagnostics] of byUri) publishDiagnostics(uri, diagnostics);
+  if (!current.has(rootUri)) publishDiagnostics(rootUri, []);
+  checkPublishedUris.set(rootUri, current);
+}
+
+function fallbackToJsDiagnostics(uri, jsDiagnostics) {
+  publishCheckDiagnostics(uri, new Map([[uri, jsDiagnostics]]));
+}
+
+/*
+ * Run `poron --check` for the document's current buffer text. When the
+ * buffer differs from disk, a temporary copy is written next to the
+ * original file so relative #include resolution behaves exactly as it
+ * would for the real file; diagnostics naming the temp file are mapped
+ * back. Superseded runs are killed and their results ignored. Any
+ * failure to run the executable falls back silently to the JavaScript
+ * parser diagnostics.
+ */
+function runPoronCheck(uri, doc, filePath, jsDiagnostics) {
+  const sequence = ++checkSequence;
+  const previous = checkRuns.get(uri);
+  if (previous && previous.child) previous.child.kill();
+  const run = { sequence, child: null };
+  checkRuns.set(uri, run);
+
+  const dir = path.dirname(filePath);
+  let checkPath = filePath;
+  let tempPath = null;
+  let diskText = null;
+  try {
+    diskText = fs.readFileSync(filePath, 'utf8');
+  } catch (_) {
+    diskText = null;
+  }
+  if (diskText !== doc.text) {
+    tempPath = path.join(
+      dir,
+      `.poron-check-${process.pid}-${sequence}-${path.basename(filePath)}`
+    );
+    try {
+      fs.writeFileSync(tempPath, doc.text);
+      checkPath = tempPath;
+    } catch (_) {
+      /* Directory not writable: cannot check the unsaved buffer. */
+      fallbackToJsDiagnostics(uri, jsDiagnostics);
+      return;
+    }
+  }
+
+  const executable = executablePath || 'poron';
+  let child;
+  try {
+    child = childProcess.spawn(executable, ['--check', checkPath], {
+      cwd: dir,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+  } catch (_) {
+    if (tempPath) fs.unlink(tempPath, () => {});
+    fallbackToJsDiagnostics(uri, jsDiagnostics);
+    return;
+  }
+  run.child = child;
+  let stderr = '';
+  let settled = false;
+  const timer = setTimeout(() => child.kill(), 10000);
+  if (timer.unref) timer.unref();
+  child.stderr.on('data', chunk => {
+    if (stderr.length < 1024 * 1024) stderr += chunk.toString('utf8');
+  });
+  child.stdout.on('data', () => {});
+  function finish(spawnFailed, exitCode) {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    if (tempPath) fs.unlink(tempPath, () => {});
+    if (checkRuns.get(uri) === run) checkRuns.delete(uri);
+    if (run.sequence !== checkSequenceFor(uri, run)) return;
+    const current = documents.get(uri);
+    if (!current || current.text !== doc.text) return;
+    if (spawnFailed) {
+      fallbackToJsDiagnostics(uri, jsDiagnostics);
+      return;
+    }
+    const byUri = parseCheckDiagnostics(stderr, filePath, tempPath);
+    if (exitCode !== 0 && byUri.size === 0) {
+      /* The executable ran but produced nothing we can attribute to a
+       * source location (for example an old poron without --check). */
+      fallbackToJsDiagnostics(uri, jsDiagnostics);
+      return;
+    }
+    publishCheckDiagnostics(uri, byUri);
+  }
+  child.on('error', () => finish(true, null));
+  child.on('close', code => finish(false, code));
+}
+
+function checkSequenceFor(uri, run) {
+  const current = checkRuns.get(uri);
+  return current ? current.sequence : run.sequence;
+}
+
 function validateDocument(uri) {
   const doc = documents.get(uri);
   if (!doc) return;
   const analysis = getAnalysis(uri);
-  const diagnostics = analysis.diagnostics.slice(0, maxNumberOfProblems);
-  sendNotification('textDocument/publishDiagnostics', { uri, diagnostics });
+  const jsDiagnostics = analysis.diagnostics.slice(0, maxNumberOfProblems);
+  const filePath = uriToPath(uri);
+  if (!filePath) {
+    publishDiagnostics(uri, jsDiagnostics);
+    return;
+  }
+  runPoronCheck(uri, doc, filePath, jsDiagnostics);
 }
 
 function scheduleValidation(uri) {
@@ -1249,9 +1571,15 @@ function completionForPosition(uri, position) {
     const receiverMatch = beforePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*$/);
     receiver = receiverMatch ? receiverMatch[1] : null;
   }
+  let symbols = analysis.symbols;
+  if (!memberCompletion) {
+    for (const entry of collectIncludeGraph(uri)) {
+      symbols = symbols.concat(entry.analysis.symbols);
+    }
+  }
   return {
     isIncomplete: false,
-    items: memberCompletion ? buildMemberCompletionItems(receiver) : buildGlobalCompletionItems(analysis.symbols)
+    items: memberCompletion ? buildMemberCompletionItems(receiver) : buildGlobalCompletionItems(symbols)
   };
 }
 
@@ -1262,7 +1590,11 @@ function hoverForPosition(uri, position) {
   const offset = positionToOffset(doc.text, position);
   const index = tokenIndexAtOffset(analysis.tokens, offset);
   if (index < 0) return null;
-  return hoverForWord(analysis, analysis.tokens[index], analysis.tokens, index);
+  let symbols = analysis.symbols;
+  for (const entry of collectIncludeGraph(uri)) {
+    symbols = symbols.concat(entry.analysis.symbols);
+  }
+  return hoverForWord({ symbols }, analysis.tokens[index], analysis.tokens, index);
 }
 
 function definitionsForPosition(uri, position) {
@@ -1272,9 +1604,17 @@ function definitionsForPosition(uri, position) {
   const offset = positionToOffset(doc.text, position);
   const token = tokenAtOffset(analysis.tokens, offset);
   if (!token || (token.kind !== 'identifier' && token.kind !== 'type')) return null;
-  const matches = analysis.symbols.filter(symbol => symbol.name === token.value);
-  if (!matches.length) return null;
-  return matches.map(symbol => locationForToken(uri, symbol.token));
+  const locations = analysis.symbols
+    .filter(symbol => symbol.name === token.value)
+    .map(symbol => locationForToken(uri, symbol.token));
+  for (const entry of collectIncludeGraph(uri)) {
+    for (const symbol of entry.analysis.symbols) {
+      if (symbol.name === token.value) {
+        locations.push(locationForToken(entry.uri, symbol.token));
+      }
+    }
+  }
+  return locations.length ? locations : null;
 }
 
 function referencesForPosition(uri, position, includeDeclaration) {
@@ -1285,11 +1625,16 @@ function referencesForPosition(uri, position, includeDeclaration) {
   const token = tokenAtOffset(analysis.tokens, offset);
   if (!token || (token.kind !== 'identifier' && token.kind !== 'type')) return [];
   const result = [];
-  for (const candidate of analysis.tokens) {
-    if (candidate.value === token.value && (candidate.kind === 'identifier' || candidate.kind === 'type')) {
-      const isDecl = analysis.symbols.some(symbol => symbol.token === candidate);
-      if (isDecl && !includeDeclaration) continue;
-      result.push(locationForToken(uri, candidate));
+  const files = [{ uri, analysis }].concat(
+    collectIncludeGraph(uri).map(entry => ({ uri: entry.uri, analysis: entry.analysis }))
+  );
+  for (const file of files) {
+    for (const candidate of file.analysis.tokens) {
+      if (candidate.value === token.value && (candidate.kind === 'identifier' || candidate.kind === 'type')) {
+        const isDecl = file.analysis.symbols.some(symbol => symbol.token === candidate);
+        if (isDecl && !includeDeclaration) continue;
+        result.push(locationForToken(file.uri, candidate));
+      }
     }
   }
   return result;
@@ -1314,6 +1659,7 @@ function handleRequest(message) {
       const init = params.initializationOptions || {};
       if (typeof init.maxNumberOfProblems === 'number') maxNumberOfProblems = init.maxNumberOfProblems;
       if (typeof init.trace === 'string') traceLevel = init.trace;
+      if (typeof init.executablePath === 'string') executablePath = init.executablePath;
       sendResponse(message.id, {
         capabilities: {
           textDocumentSync: {
@@ -1409,7 +1755,11 @@ function handleNotification(message) {
       analysisCache.delete(doc.uri);
       if (validateTimers.has(doc.uri)) clearTimeout(validateTimers.get(doc.uri));
       validateTimers.delete(doc.uri);
-      sendNotification('textDocument/publishDiagnostics', { uri: doc.uri, diagnostics: [] });
+      const run = checkRuns.get(doc.uri);
+      if (run && run.child) run.child.kill();
+      checkRuns.delete(doc.uri);
+      publishCheckDiagnostics(doc.uri, new Map());
+      checkPublishedUris.delete(doc.uri);
       return;
     }
     case 'workspace/didChangeConfiguration': {
@@ -1417,6 +1767,13 @@ function handleNotification(message) {
       if (settings) {
         if (typeof settings.maxNumberOfProblems === 'number') maxNumberOfProblems = settings.maxNumberOfProblems;
         if (typeof settings.trace === 'string') traceLevel = settings.trace.server || settings.trace;
+        if (settings.executable && typeof settings.executable.path === 'string') {
+          executablePath = settings.executable.path;
+        } else if (typeof settings['executable.path'] === 'string') {
+          executablePath = settings['executable.path'];
+        } else if (typeof settings.executablePath === 'string') {
+          executablePath = settings.executablePath;
+        }
       }
       for (const uri of documents.keys()) scheduleValidation(uri);
       return;
@@ -1483,5 +1840,10 @@ module.exports = {
   analyzeText,
   positionToOffset,
   buildGlobalCompletionItems,
-  buildMemberCompletionItems
+  buildMemberCompletionItems,
+  extractIncludes,
+  resolveIncludePath,
+  parseCheckDiagnostics,
+  uriToPath,
+  pathToUri
 };

@@ -266,7 +266,8 @@ async function activate(context) {
     },
     initializationOptions: {
       maxNumberOfProblems: configuration.get('maxNumberOfProblems', 100),
-      trace: configuration.get('trace.server', 'off')
+      trace: configuration.get('trace.server', 'off'),
+      executablePath: configuration.get('executable.path', '')
     },
     workspaceFolders
   });
@@ -316,7 +317,8 @@ async function activate(context) {
       settings: {
         poron: {
           maxNumberOfProblems: updated.get('maxNumberOfProblems', 100),
-          trace: { server: updated.get('trace.server', 'off') }
+          trace: { server: updated.get('trace.server', 'off') },
+          executable: { path: updated.get('executable.path', '') }
         }
       }
     });

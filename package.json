@@ -2,7 +2,7 @@
   "name": "vscode-poron",
   "displayName": "Poron Language Support by Apolloron",
   "description": "Syntax highlighting, snippets, and a Language Server for the Poron programming language (.pn)",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "publisher": "apolloron",
   "license": "GPL-3.0-or-later",
   "icon": "images/icon.png",
@@ -77,6 +77,11 @@
           ],
           "default": "off",
           "description": "Trace Poron language server traffic in the output channel."
+        },
+        "poron.executable.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the poron executable used for diagnostics via `poron --check`. Empty means look up `poron` on PATH. If it cannot be run, built-in syntax diagnostics are used instead."
         },
         "poron.maxNumberOfProblems": {
           "type": "number",
